@@ -47,6 +47,7 @@ import org.apache.hadoop.ozone.recon.ReconUtils;
 import org.apache.hadoop.ozone.recon.api.types.ExportJob;
 import org.apache.hadoop.ozone.recon.api.types.ExportJob.JobStatus;
 import org.apache.hadoop.ozone.recon.persistence.ContainerHealthSchemaManager;
+import org.apache.hadoop.ozone.util.UUIDUtil;
 import org.apache.ozone.recon.schema.ContainerSchemaDefinition;
 import org.apache.ozone.recon.schema.generated.tables.records.UnhealthyContainersRecord;
 import org.jooq.Cursor;
@@ -103,19 +104,21 @@ public class ExportJobManager {
 
     // Clean any leftover TARs / working dirs from a previous run so disk
     // is bounded by what was started in the current Recon process.
+    // The directory is configurable and may hold other data, so only delete entries named like
+    // the ones exports create: {job UUID}/ and export_{state}_{epoch millis}.tar.
     File dir = new File(exportDirectory);
     File[] entries = dir.listFiles();
     int removed = 0;
     if (entries != null) {
       for (File entry : entries) {
-        if (entry.isDirectory()) {
+        String name = entry.getName();
+        boolean namedByExport = entry.isDirectory()
+            ? UUIDUtil.isValidUuidString(name)
+            : isExportTarName(name);
+        if (namedByExport) {
           FileUtils.deleteQuietly(entry);
-        } else if (entry.getName().endsWith(".tar")) {
-          FileUtils.deleteQuietly(entry);
-        } else {
-          continue;
+          removed++;
         }
-        removed++;
       }
     }
     if (removed > 0) {
@@ -126,11 +129,20 @@ public class ExportJobManager {
     LOG.info("ExportJobManager initialized with single-threaded queue (max {} jobs)", maxQueueSize);
   }
 
+  private static String tarNamePrefix(String state) {
+    return "export_" + state.toLowerCase() + "_";
+  }
+
+  private static boolean isExportTarName(String name) {
+    return ContainerSchemaDefinition.UnHealthyContainerStates.NAMES.stream()
+        .anyMatch(state -> name.matches(tarNamePrefix(state) + "\\d{13}\\.tar"));
+  }
+
   public String submitJob(String state) {
     String jobId = UUID.randomUUID().toString();
     ExportJob job = new ExportJob(jobId, state, maxDownloads);
-    String filePath = exportDirectory + "/export_" + state.toLowerCase()
-        + "_" + System.currentTimeMillis() + ".tar";
+    String filePath = exportDirectory + "/" + tarNamePrefix(state)
+        + System.currentTimeMillis() + ".tar";
     job.setFilePath(filePath);
 
     int queuePosition;

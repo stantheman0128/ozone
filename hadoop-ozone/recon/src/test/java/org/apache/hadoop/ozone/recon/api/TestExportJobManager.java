@@ -34,6 +34,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -51,6 +52,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Unit tests for {@link ExportJobManager}.
@@ -328,25 +332,51 @@ class TestExportJobManager {
 
   // ── Startup cleanup ──────────────────────────────────────────────────────
 
-  @Test
-  void startupCleanupRemovesLeftoverTarsAndDirs() throws Exception {
+  @ParameterizedTest
+  @EnumSource
+  void startupCleanupRemovesLeftoverTarsAndDirs(UnHealthyContainerStates state) throws Exception {
+    stubExport(state.name(), 1);
+    String jobId = manager.submitJob(state.name());
+    awaitStatus(jobId, JobStatus.COMPLETED, DEFAULT_AWAIT);
+    File leftoverTar = new File(manager.getJob(jobId).getFilePath());
+    assertThat(leftoverTar).exists();
     manager.shutdown();
 
-    File leftoverTar = new File(tempDir.toFile(), "stale_export.tar");
-    Files.write(leftoverTar.toPath(), new byte[]{1, 2, 3});
-
-    File leftoverDir = new File(tempDir.toFile(), "stale_job_id");
+    File leftoverDir = new File(tempDir.toFile(), UUID.randomUUID().toString());
     Files.createDirectories(leftoverDir.toPath());
     Files.write(new File(leftoverDir, "part1.csv").toPath(), new byte[]{4, 5});
-
-    File unrelated = new File(tempDir.toFile(), "keep.txt");
-    Files.write(unrelated.toPath(), new byte[]{6});
 
     manager = newManager(/* maxQueueSize */ 4);
 
     assertThat(leftoverTar).doesNotExist();
     assertThat(leftoverDir).doesNotExist();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"keep.txt", "backup.tar", "export_backup.tar", "export_backup_20261001.tar",
+      "export_backup_1700000000000.tar", "export_customer_orders_1700000000000.tar",
+      "export_missing_1700000000000.tar.gz"})
+  void startupCleanupKeepsUnrelatedFile(String name) throws Exception {
+    manager.shutdown();
+    File unrelated = new File(tempDir.toFile(), name);
+    Files.write(unrelated.toPath(), new byte[]{6});
+
+    manager = newManager(/* maxQueueSize */ 4);
+
     assertThat(unrelated).exists();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"recon-container-key.db_1700000000000", "recon", "backup.tar"})
+  void startupCleanupKeepsUnrelatedDirectory(String name) throws Exception {
+    manager.shutdown();
+    File content = new File(new File(tempDir.toFile(), name), "CURRENT");
+    Files.createDirectories(content.getParentFile().toPath());
+    Files.write(content.toPath(), new byte[]{7});
+
+    manager = newManager(/* maxQueueSize */ 4);
+
+    assertThat(content).exists();
   }
 
   // ── Filename derivation ─────────────────────────────────────────────────

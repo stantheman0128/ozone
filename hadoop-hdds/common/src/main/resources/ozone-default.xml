@@ -3552,6 +3552,9 @@
       Directory where Recon stores exported TAR files containing unhealthy container
       CSVs. When empty (default), the path is resolved at runtime as
       {ozone.recon.db.dir}/exports so exports are co-located with Recon metadata.
+      After a restart, Recon deletes the output of earlier exports from this directory
+      before it serves the first containers API request: subdirectories named with a
+      UUID and files named export_{state}_{timestamp}.tar.
     </description>
   </property>
   <property>
